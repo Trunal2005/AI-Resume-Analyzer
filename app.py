@@ -1,3 +1,4 @@
+import uuid
 import io
 from itertools import zip_longest
 
@@ -8,7 +9,6 @@ import sqlite3
 import threading
 import webbrowser
 
-from flask import Flask, jsonify, render_template, request, send_file
 from werkzeug.utils import secure_filename
 from docx.opc.exceptions import PackageNotFoundError
 from flask import (
@@ -338,9 +338,19 @@ def analyze():
             multi_role_match = compare_resume_to_roles(
                 found_skills,
                 target_roles,
+                timeout_seconds=app.config.get("ROLE_COMPARISON_TIMEOUT_SECONDS", 30.0),
                 resume_text=resume_text,
                 resume_sections=resume_sections,
             )
+            if multi_role_match["status"] == "failed":
+                message = "All role evaluations were unavailable. Please retry the comparison."
+                if wants_json_response(request):
+                    return jsonify(status="error", error=message, code="ROLE_COMPARISON_FAILED",
+                                   multi_role_match=multi_role_match), 503
+                return format_error_response(
+                    message=message, status_code=503, error_code="ROLE_COMPARISON_FAILED",
+                    request=request, legacy_200_for_html=False,
+                )
         # Dynamic Interview Question Generator (Issue #84)
         interview_prep = generate_interview_questions(
             resume_text=resume_text,
@@ -494,6 +504,7 @@ def analyze():
                 "recommendations": recommendations,
                 "ats_result": ats_result,
                 "job_match": job_match,
+                "multi_role_match": multi_role_match,
                 "keyword_analysis": keyword_analysis,
                 "section_quality": section_quality,
                 "project_analysis": project_analysis,
@@ -501,7 +512,6 @@ def analyze():
                 "readability": readability_analysis,
                 "timeline": timeline_analysis,
                 "impact_analysis": impact_analysis,
-            "impact_analysis": impact_analysis,
                 "certifications": certifications,
                 "achievements": achievements,
                 "duplicate_analysis": duplicate_analysis,
@@ -977,6 +987,8 @@ def handle_method_not_allowed(error):
 
 @app.errorhandler(413)
 def handle_payload_too_large(error):
+    if request.path.startswith("/api/v1/"):
+        return error_response(413, "PayloadTooLarge", "Uploaded file or request body exceeds size limit.")
     if request.endpoint == "compare":
         return render_template(
             "compare.html",
