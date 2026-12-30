@@ -15,6 +15,8 @@ Built for beginners to read, run and contribute to. Part of
   education, experience, projects, ...)
 - Shows suggestions based on the skills that were found
 - The uploaded file is deleted right after the analysis
+- The text of your latest analysis is kept in the app's local database so you
+  can benchmark a revised resume against it. It expires after 24 hours
 
 ## Tech stack
 

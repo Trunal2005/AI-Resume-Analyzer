@@ -161,13 +161,13 @@ class RevisionDiffEngineTests(unittest.TestCase):
     def test_compare_routes_html_json_and_docx_upload(self):
         client = app.test_client()
 
-        get_resp = client.get("/compare")
+        get_resp = client.get("/compare-revisions")
         self.assertEqual(get_resp.status_code, 200)
         self.assertIn("Resume Revision Diff", get_resp.get_data(as_text=True))
 
         # JSON API endpoint
         json_resp = client.post(
-            "/compare",
+            "/compare-revisions",
             json={
                 "resume_v1": V1_RESUME,
                 "resume_v2": V2_RESUME,
@@ -181,7 +181,7 @@ class RevisionDiffEngineTests(unittest.TestCase):
 
         # Form submission rendering HTML delta view
         form_resp = client.post(
-            "/compare",
+            "/compare-revisions",
             data={
                 "resume_v1": V1_RESUME,
                 "resume_v2": V2_RESUME,
@@ -201,7 +201,7 @@ class RevisionDiffEngineTests(unittest.TestCase):
         buf.seek(0)
 
         upload_resp = client.post(
-            "/compare",
+            "/compare-revisions",
             data={
                 "resume_v1": V1_RESUME,
                 "file_v2": (buf, "revised.docx"),
@@ -213,7 +213,7 @@ class RevisionDiffEngineTests(unittest.TestCase):
         self.assertIn("+ Docker", upload_resp.get_data(as_text=True))
 
         bad_ext_resp = client.post(
-            "/compare",
+            "/compare-revisions",
             data={
                 "file_v1": (io.BytesIO(b"abc"), "resume.txt"),
             },
