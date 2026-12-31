@@ -29,6 +29,7 @@ from analyzer.resume_comparison import analyze_version, compare_versions
 from analyzer.suggestions import generate_recommendations
 from analyzer.keyword_analyzer import analyze_keywords
 from analyzer.ats_checker import analyze_ats
+from analyzer.density_auditor import audit_resume_density
 from analyzer.clarity_auditor import audit_resume_clarity
 from analyzer.integrity_verifier import verify_resume_integrity
 from analyzer.cover_letter_generator import export_cover_letter, generate_cover_letter
@@ -314,6 +315,9 @@ def analyze():
         # Tone, Buzzword & Passive Voice Clarity Audit
         clarity_audit = audit_resume_clarity(resume_text)
 
+        # Section-Level Density, Sentence Variety & Jargon Balance Audit
+        density_audit = audit_resume_density(resume_text, resume_sections=resume_sections)
+
         # Job Description Matching
         job_match = match_resume_to_job(
             found_skills,
@@ -443,6 +447,7 @@ def analyze():
             "achievements": achievements,
             "recommendations": recommendations,
             "job_match": job_match,
+            "density_audit": density_audit,
             "learning_plan": learning_plan,
             "clarity_audit": clarity_audit,
             "portfolio_audit": portfolio_audit,
@@ -549,6 +554,7 @@ def analyze():
             recommendations=recommendations,
             keyword_analysis=keyword_analysis,
             ats_result=ats_result,
+            density_audit=density_audit,
             clarity_audit=clarity_audit,
             portfolio_audit=portfolio_audit,
             skill_proficiency=skill_proficiency,
