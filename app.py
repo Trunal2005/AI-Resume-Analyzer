@@ -394,14 +394,18 @@ def analyze():
         )
         migrate_legacy_roadmap()
         roadmap_id = save_new_roadmap(roadmap)
-        session["last_analysis_snapshot"] = {
-            "text": resume_text[:12000],
+        # Kept on the server: browsers drop cookies over about 4 KB.
+        roadmap_store().save_analysis(session["roadmap_owner"], {
+            "text": resume_text,
+            "scoring_profile": scoring_profile["key"],
             "score": resume_score,
             "breakdown": score_breakdown,
             "skills": found_skills,
             "readability": readability_analysis,
             "word_count": len(resume_text.split()),
-        }
+        })
+        # Older versions stored the resume text in the cookie.
+        session.pop("last_analysis_snapshot", None)
 
         # Evidence-Backed Cover Letter & Talking Points (Issue #143)
         cover_letter = generate_cover_letter(
@@ -1005,12 +1009,13 @@ def handle_payload_too_large(error):
         return error_response(413, "PayloadTooLarge", "Uploaded file or request body exceeds size limit.")
     if request.endpoint == "compare":
         return render_template(
-            "compare.html",
+            "compare_scored.html",
             error=(
                 "Before and After resumes exceed the combined upload limit. "
                 "Select files of 10 MB or less each."
             ),
             max_job_length=MAX_JOB_DESCRIPTION_LENGTH,
+            selected_profile="default",
             job_description="",
         ), 413
     return format_error_response(
@@ -1137,8 +1142,8 @@ def toggle_roadmap_task():
     )
 
 
-def _extract_uploaded_resume_text(uploaded_file) -> str:
-    """Safely save, extract text from, and remove a temporary uploaded resume file."""
+def _read_uploaded_resume(uploaded_file):
+    """Safely save, extract text and links from, and remove an uploaded resume file."""
     filename = uploaded_file.filename or ""
     ext = os.path.splitext(filename)[1].lower()
     if ext not in ALLOWED_EXTENSIONS:
@@ -1146,17 +1151,20 @@ def _extract_uploaded_resume_text(uploaded_file) -> str:
     tmp_path = os.path.join(app.config["UPLOAD_FOLDER"], generate_secure_filename(ext))
     uploaded_file.save(tmp_path)
     try:
-        return extract_resume_text(tmp_path)
+        document = extract_resume_document(tmp_path)
     finally:
         remove_temp_file(tmp_path)
+    if not document.text.strip():
+        raise ValueError(f"No readable text found in {filename}.")
+    return document
 
 
-@app.route("/compare", methods=["GET", "POST"])
-def compare_resumes():
+@app.route("/compare-revisions", methods=["GET", "POST"])
+def compare_revisions():
     """Compare baseline (v1) and revised (v2) resumes as HTML UI or JSON API."""
     if request.method == "GET":
         return render_template(
-            "compare.html",
+            "compare_revisions.html",
             resume_v1="",
             resume_v2="",
             job_description="",
@@ -1188,7 +1196,7 @@ def compare_resumes():
         if is_json_request:
             return jsonify({"error": err_v1}), 400
         return render_template(
-            "compare.html",
+            "compare_revisions.html",
             resume_v1=v1_text,
             resume_v2=v2_text,
             job_description=jd_text,
@@ -1201,7 +1209,7 @@ def compare_resumes():
         if is_json_request:
             return jsonify({"error": err_v2}), 400
         return render_template(
-            "compare.html",
+            "compare_revisions.html",
             resume_v1=v1_text,
             resume_v2=v2_text,
             job_description=jd_text,
@@ -1217,7 +1225,7 @@ def compare_resumes():
     # When launched via "Simulate Text Revision" from result.html, prefill v2 with v1 for quick editing
     if request.form.get("prefill_only") == "1":
         return render_template(
-            "compare.html",
+            "compare_revisions.html",
             resume_v1=v1_text,
             resume_v2=v2_text or v1_text,
             job_description=jd_text,
@@ -1231,74 +1239,76 @@ def compare_resumes():
         return jsonify(diff_result), 200
 
     return render_template(
-        "compare.html",
+        "compare_revisions.html",
         resume_v1=v1_text,
         resume_v2=v2_text,
         job_description=jd_text,
         diff_result=diff_result,
         error_message=None,
     )
-    """Compare two resume versions or benchmark a revised upload against the active session."""
-    baseline_session = session.get("last_analysis_snapshot")
 
-    if request.method == "GET":
+
+@app.route("/compare-benchmark", methods=["GET", "POST"])
+def compare_benchmark():
+    """Benchmark a revised resume against an uploaded original or the last analysis."""
+    owner = session.get("roadmap_owner")
+    baseline = roadmap_store().get_analysis(owner) if owner else None
+
+    def render_page(comparison=None, error=None):
         return render_template(
-            "compare.html",
-            comparison=None,
-            comparison_json="",
-            has_session_baseline=bool(baseline_session),
-            error=None,
+            "compare_benchmark.html",
+            comparison=comparison,
+            comparison_json=json.dumps(comparison) if comparison else "",
+            has_session_baseline=bool(baseline),
+            error=error,
         )
 
+    if request.method == "GET":
+        return render_page()
+
     try:
-        if request.is_json and request.json:
-            text_a = str(request.json.get("baseline_text") or "")
-            text_b = str(request.json.get("revised_text") or "")
-            if not text_a.strip() and baseline_session:
-                snap_a = dict(baseline_session)
-                snap_a["roadmap"] = current_roadmap()
-            else:
-                snap_a = build_analysis_snapshot(text_a)
-            snap_b = build_analysis_snapshot(text_b)
+        text_a, links_a, links_b = "", None, None
+        if request.is_json:
+            payload = request.get_json(silent=True)
+            if not isinstance(payload, dict):
+                raise ValueError("Invalid JSON payload.")
+            text_a = str(payload.get("baseline_text") or "")
+            text_b = str(payload.get("revised_text") or "")
+            if not text_b.strip():
+                raise ValueError("Please provide the revised resume text (Version B).")
         else:
             file_a = request.files.get("resume_a")
             file_b = request.files.get("resume_b")
             if not file_b or not file_b.filename:
                 raise ValueError("Please upload a revised resume (Version B) to compare.")
-
             if file_a and file_a.filename:
-                text_a = _extract_uploaded_resume_text(file_a)
-                snap_a = build_analysis_snapshot(text_a)
-            elif baseline_session:
-                snap_a = dict(baseline_session)
-                snap_a["roadmap"] = current_roadmap()
-            else:
-                raise ValueError("Please upload an original resume (Version A) or analyze a resume first.")
+                original = _read_uploaded_resume(file_a)
+                text_a, links_a = original.text, original.links
+            revised = _read_uploaded_resume(file_b)
+            text_b, links_b = revised.text, revised.links
 
-            text_b = _extract_uploaded_resume_text(file_b)
-            snap_b = build_analysis_snapshot(text_b)
-
+        if text_a.strip():
+            snap_a = build_analysis_snapshot(text_a, links_a)
+        elif baseline:
+            snap_a = {**baseline, "roadmap": current_roadmap()}
+        else:
+            raise ValueError("Please upload an original resume (Version A) or analyze a resume first.")
+        # Both versions need the same profile, or the score change is meaningless.
+        snap_b = build_analysis_snapshot(text_b, links_b, snap_a["scoring_profile"])
         comparison = compare_resume_analyses(snap_a, snap_b)
-        if wants_json_response(request):
-            return jsonify({"status": "success", "comparison": comparison}), 200
-
-        return render_template(
-            "compare.html",
-            comparison=comparison,
-            comparison_json=json.dumps(comparison),
-            has_session_baseline=bool(baseline_session),
-            error=None,
-        )
     except Exception as exc:
+        if isinstance(exc, (ValueError, DocxReadError, OCRError)):
+            message = str(exc)
+        else:
+            app.logger.exception("Benchmark comparison failed")
+            message = "Unable to compare these resumes. Please check both files and try again."
         if wants_json_response(request):
-            return jsonify({"status": "error", "error": str(exc)}), 400
-        return render_template(
-            "compare.html",
-            comparison=None,
-            comparison_json="",
-            has_session_baseline=bool(baseline_session),
-            error=str(exc),
-        ), 400
+            return jsonify({"status": "error", "error": message}), 400
+        return render_page(error=message), 400
+
+    if wants_json_response(request):
+        return jsonify({"status": "success", "comparison": comparison}), 200
+    return render_page(comparison)
 
 
 @app.route("/download-comparison-report", methods=["POST"])

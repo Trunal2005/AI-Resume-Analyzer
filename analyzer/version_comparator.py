@@ -140,13 +140,20 @@ def generate_bullet_diff(text_a: str, text_b: str) -> Dict[str, Any]:
     }
 
 
-def build_analysis_snapshot(resume_text: str) -> Dict[str, Any]:
+def build_analysis_snapshot(
+    resume_text: str,
+    extracted_links: Optional[Any] = None,
+    profile_key: str = "default",
+) -> Dict[str, Any]:
     """Build a self-contained analysis snapshot from raw resume text."""
-    scored = calculate_resume_score(resume_text)
+    scored = calculate_resume_score(
+        resume_text, extracted_links, profile_key=profile_key
+    )
     skills = extract_skills(resume_text)
     readability = analyze_readability(resume_text)
     return {
         "text": resume_text,
+        "scoring_profile": profile_key,
         "score": scored["score"],
         "breakdown": scored["breakdown"],
         "skills": skills,
