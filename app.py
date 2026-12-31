@@ -647,8 +647,8 @@ def analyze():
             pass
 
 
-@app.route("/compare", methods=["GET", "POST"])
-def compare():
+@app.route("/compare-scored", methods=["GET", "POST"])
+def compare_scored():
     context = {
         "max_job_length": MAX_JOB_DESCRIPTION_LENGTH,
         "selected_profile": request.form.get("scoring_profile", "default"),
@@ -1157,6 +1157,43 @@ def compare_resumes():
             diff_result=None,
             error_message=None,
         )
+
+    # Preserve the existing scored-comparison POST workflow.
+    if (
+        "before_resume" in request.files
+        or "after_resume" in request.files
+        or "before_resume" in request.form
+        or "after_resume" in request.form
+    ):
+        return compare_scored()
+
+    # Preserve the existing analysis-comparison JSON workflow.
+    if request.is_json:
+        payload = request.get_json(silent=True) or {}
+        if "baseline_text" in payload or "revised_text" in payload:
+            try:
+                baseline_session = session.get("last_analysis_snapshot")
+                text_a = str(payload.get("baseline_text") or "")
+                text_b = str(payload.get("revised_text") or "")
+
+                if not text_a.strip() and baseline_session:
+                    snap_a = dict(baseline_session)
+                    snap_a["roadmap"] = current_roadmap()
+                else:
+                    snap_a = build_analysis_snapshot(text_a)
+
+                snap_b = build_analysis_snapshot(text_b)
+                comparison = compare_resume_analyses(snap_a, snap_b)
+
+                return jsonify({
+                    "status": "success",
+                    "comparison": comparison,
+                }), 200
+            except Exception as exc:
+                return jsonify({
+                    "status": "error",
+                    "error": str(exc),
+                }), 400
 
     is_json_request = request.is_json or (
         request.args.get("format") == "json"
