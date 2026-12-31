@@ -17,6 +17,7 @@ The main function is analyze_keywords(). Everything else is a helper.
 import re
 from collections import Counter
 
+from analyzer.acronym_normalizer import expand_equivalents, find_term_in_text
 from analyzer.skills_extractor import SKILLS
 
 
@@ -239,7 +240,7 @@ def _get_status(count, density):
     return "once"
 
 
-def _compare_with_job(resume_entries, job_description):
+def _compare_with_job(resume_entries, job_description, resume_text=""):
     """Compare the job description's keywords with the resume's keywords."""
     _words, job_entries = _count_all(job_description)
     wanted = _pick_keywords(job_entries, MAX_JOB_KEYWORDS)
@@ -249,11 +250,29 @@ def _compare_with_job(resume_entries, job_description):
 
     for key, entry in wanted:
         in_resume = resume_entries.get(key)
+        matched_count = in_resume["count"] if in_resume else 0
 
-        if in_resume:
+        if not in_resume:
+            # Check bidirectional acronym, synonym, and regional spelling equivalents
+            seen_keys = set()
+            for variant in expand_equivalents(entry["keyword"]):
+                v_lower = variant.lower()
+                for candidate_key in (("skill", v_lower), ("word", _stem(v_lower))):
+                    if candidate_key in seen_keys:
+                        continue
+                    seen_keys.add(candidate_key)
+                    var_entry = resume_entries.get(candidate_key)
+                    if var_entry:
+                        matched_count += var_entry["count"]
+
+            if matched_count == 0 and resume_text:
+                if find_term_in_text(entry["keyword"], resume_text):
+                    matched_count = 1
+
+        if matched_count > 0:
             matched.append({
                 "keyword": entry["keyword"],
-                "resume_count": in_resume["count"],
+                "resume_count": matched_count,
                 "job_count": entry["count"],
             })
         else:
@@ -343,7 +362,7 @@ def analyze_keywords(resume_text, job_description=""):
     job_match = None
 
     if job_description and job_description.strip():
-        job_match = _compare_with_job(resume_entries, job_description)
+        job_match = _compare_with_job(resume_entries, job_description, resume_text=resume_text)
 
     return {
         "total_words": total_words,
