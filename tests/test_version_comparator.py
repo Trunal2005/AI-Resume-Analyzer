@@ -79,11 +79,11 @@ def test_generate_bullet_diff_and_reports():
 
 def test_compare_and_download_routes():
     client = app.test_client()
-    get_res = client.get("/compare")
+    get_res = client.get("/compare-benchmark")
     assert get_res.status_code == 200
 
     post_res = client.post(
-        "/compare",
+        "/compare-benchmark",
         json={
             "baseline_text": "John Doe\njohn@example.com\nSkills: Python\n",
             "revised_text": (

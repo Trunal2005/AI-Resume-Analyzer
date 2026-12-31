@@ -1,12 +1,16 @@
-"""Store roadmap snapshots and progress server-side."""
+"""Store roadmaps, their progress and the latest analysis server-side."""
 
 import json
 import sqlite3
+import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 from secrets import token_urlsafe
 
 from analyzer.roadmap_generator import calculate_roadmap_progress
+
+# The latest analysis holds the resume text, so it is only kept for a day.
+ANALYSIS_LIFETIME_SECONDS = 24 * 60 * 60
 
 
 class RoadmapStore:
@@ -23,6 +27,15 @@ class RoadmapStore:
                     CREATE TABLE IF NOT EXISTS roadmaps (
                         id TEXT PRIMARY KEY,
                         owner TEXT NOT NULL,
+                        payload TEXT NOT NULL
+                    )
+                    """
+                )
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS latest_analyses (
+                        owner TEXT PRIMARY KEY,
+                        saved_at REAL NOT NULL,
                         payload TEXT NOT NULL
                     )
                     """
@@ -93,3 +106,28 @@ class RoadmapStore:
             )
 
         return roadmap
+
+    @staticmethod
+    def _delete_expired_analyses(connection):
+        connection.execute(
+            "DELETE FROM latest_analyses WHERE saved_at <= ?",
+            (time.time() - ANALYSIS_LIFETIME_SECONDS,),
+        )
+
+    def save_analysis(self, owner, analysis):
+        """Replace the owner's previous analysis with this one."""
+        with self._connect() as connection:
+            self._delete_expired_analyses(connection)
+            connection.execute(
+                "INSERT OR REPLACE INTO latest_analyses (owner, saved_at, payload)"
+                " VALUES (?, ?, ?)",
+                (owner, time.time(), json.dumps(analysis)),
+            )
+
+    def get_analysis(self, owner):
+        with self._connect() as connection:
+            self._delete_expired_analyses(connection)
+            row = connection.execute(
+                "SELECT payload FROM latest_analyses WHERE owner = ?", (owner,)
+            ).fetchone()
+        return json.loads(row[0]) if row else None

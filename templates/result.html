@@ -1544,6 +1544,52 @@
     </section>
     {% endif %}
 
+    <!-- Section Density, Bullet Variety & Jargon Balance -->
+    {% if density_audit %}
+    <section class="result-card" id="densityAuditCard">
+        <div class="card-header">
+            <h2>Density, Variety &amp; Jargon Balance</h2>
+            <span class="badge">{{ density_audit.rating }}</span>
+        </div>
+
+        <div class="score-row">
+            <div class="score-label">
+                <span>Readability Balance Score</span>
+                <strong>{{ density_audit.density_score }} / 100</strong>
+            </div>
+            <div class="progress-track">
+                <div class="progress-fill" data-width="{{ density_audit.density_score }}"></div>
+            </div>
+        </div>
+
+        <div class="skill-list" style="margin: 12px 0;">
+            <span class="skill-tag">
+                Bullets: {{ density_audit.bullet_variety.bullet_count }} (σ = {{ density_audit.bullet_variety.std_dev }})
+            </span>
+            <span class="skill-tag {% if density_audit.bullet_variety.variety_rating not in ('Balanced Variety', 'No Bullets') %}missing{% endif %}">
+                Variety: {{ density_audit.bullet_variety.variety_rating }}
+            </span>
+            <span class="skill-tag {% if density_audit.jargon_balance.balance_status != 'Balanced' %}missing{% endif %}">
+                Tech/Filler Ratio: {{ density_audit.jargon_balance.technical_to_filler_ratio }} ({{ density_audit.jargon_balance.balance_status }})
+            </span>
+        </div>
+
+        {% if density_audit.section_metrics %}
+        <h3 class="ats-subheading">Per-Section Word Density</h3>
+        <ul class="suggestions-list">
+            {% for sec in density_audit.section_metrics %}
+            <li>
+                <strong>{{ sec.title }}</strong> — {{ sec.word_count }} words ({{ sec.word_share_percent }}%),
+                avg {{ sec.avg_words_per_line }} words/line [{{ sec.density_status }}]
+            </li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+
+        {% if density_audit.recommendations %}
+        <h3 class="ats-subheading">Balance Recommendations</h3>
+        <ul class="suggestions-list">
+            {% for rec in density_audit.recommendations %}
     <!-- Multi-Week Skill-Gap Learning Plan -->
     {% if learning_plan and learning_plan.has_gaps %}
     <section class="result-card" id="learningPlanCard">
@@ -2224,7 +2270,7 @@
     <div class="result-footer">
         <a href="/" class="hero-btn">Analyze Another Resume →</a>
 
-        <form action="/compare" method="post">
+        <form action="{{ url_for('compare_revisions') }}" method="post">
             <input type="hidden" name="resume_v1" value="{{ resume_text }}">
             <input type="hidden" name="job_description" value="{{ job_description or '' }}">
             <input type="hidden" name="prefill_only" value="1">
